@@ -139,7 +139,6 @@
     </footer>
 
     <script>
-        // آدرس قرارداد دیپلوی شده روی Bradbury Testnet:
         const CONTRACT_ADDRESS = "0x15aaa6C38f1281dB0f6F46B578c8c0b3D7Dd672D";
         let userAccount = null;
 
@@ -248,11 +247,12 @@
                 txHashVal.innerText = txHash.substring(0, 18) + '...';
                 txHashDisplay.classList.remove('hidden');
 
-                statusStep.innerHTML = '<i class="fa-solid fa-network-wired animate-spin text-cyan-400"></i> Waiting for Bradbury multi-validator consensus (FINALIZED)...';
+                // Increased patience: 20 retries * 6 seconds = 120 seconds (2 minutes) to wait for AI consensus
+                statusStep.innerHTML = '<i class="fa-solid fa-network-wired animate-spin text-cyan-400"></i> Waiting for AI multi-validator consensus (1-2 mins)...';
                 
                 await retryOperation(async () => {
                     return await client.waitForTransactionReceipt({ hash: txHash, status: 'FINALIZED' });
-                }, 4, 4000);
+                }, 20, 6000);
 
                 statusStep.innerHTML = '<i class="fa-solid fa-database text-green-400"></i> Reading finalized audit from Bradbury contract...';
                 
