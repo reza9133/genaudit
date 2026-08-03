@@ -126,7 +126,7 @@
                 <div><h4 class="text-xs text-slate-500 uppercase mb-2 font-semibold">Executive Security Summary</h4><p id="displaySummary" class="text-slate-300 text-sm bg-slate-950 border border-slate-800 p-4 rounded-xl"></p></div>
                 <div><h4 class="text-xs text-slate-500 uppercase mb-3 font-semibold">Key Security Observations & Findings</h4><ul id="findingsList" class="space-y-2 text-xs text-slate-300"></ul></div>
                 <div class="border-t border-slate-800 pt-3 flex justify-between items-center text-xs text-slate-500">
-                    <span>On-Chain Status: <strong class="text-emerald-400">FINALIZED (Bradbury Testnet)</strong></span>
+                    <span>On-Chain Status: <strong class="text-emerald-400">ACCEPTED (Multi-Validator Consensus)</strong></span>
                     <button onclick="toggleRawJson()" type="button" class="text-indigo-400 underline">View Raw Output</button>
                 </div>
                 <pre id="rawJsonOutput" class="hidden bg-black/80 text-cyan-300 border border-slate-800 p-4 rounded-xl text-xs font-mono overflow-x-auto"></pre>
@@ -178,16 +178,13 @@
             document.getElementById('navCreate').className = tab === 'create' ? "text-indigo-400 font-semibold" : "transition hover:text-white";
         }
 
-        async function retryOperation(fn, retries = 3, delay = 2000) {
-            for (let i = 0; i < retries; i++) {
-                try {
-                    return await fn();
-                } catch (error) {
-                    console.warn(`Attempt ${i + 1} failed:`, error);
-                    if (i === retries - 1) throw error;
-                    await new Promise(res => setTimeout(res, delay));
-                }
-            }
+        // Helper for hard timeout so UI never hangs infinitely
+        function withTimeout(promise, ms, errorMessage) {
+            let timeoutId;
+            const timeoutPromise = new Promise((_, reject) => {
+                timeoutId = setTimeout(() => reject(new Error(errorMessage)), ms);
+            });
+            return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timeoutId));
         }
 
         let genlayerClient = null;
@@ -236,41 +233,45 @@
 
                 statusStep.innerHTML = '<i class="fa-solid fa-wallet animate-pulse text-indigo-400"></i> Please check MetaMask to sign the transaction...';
 
-                const txHash = await retryOperation(async () => {
-                    return await client.writeContract({
-                        address: CONTRACT_ADDRESS,
-                        functionName: 'audit_project',
-                        args: [projectName, projectUrl]
-                    });
-                }, 3, 3000);
+                // Send write contract transaction
+                const txHash = await client.writeContract({
+                    address: CONTRACT_ADDRESS,
+                    functionName: 'audit_project',
+                    args: [projectName, projectUrl]
+                });
 
                 txHashVal.innerText = txHash.substring(0, 18) + '...';
                 txHashDisplay.classList.remove('hidden');
 
-                // Increased patience: 20 retries * 6 seconds = 120 seconds (2 minutes) to wait for AI consensus
-                statusStep.innerHTML = '<i class="fa-solid fa-network-wired animate-spin text-cyan-400"></i> Waiting for AI multi-validator consensus (1-2 mins)...';
+                // Wait for ACCEPTED status (consensus reached) with explicit retries/interval and 2-min safety timeout
+                statusStep.innerHTML = '<i class="fa-solid fa-network-wired animate-spin text-cyan-400"></i> Waiting for AI multi-validator consensus (ACCEPTED)...';
                 
-                await retryOperation(async () => {
-                    return await client.waitForTransactionReceipt({ hash: txHash, status: 'FINALIZED' });
-                }, 20, 6000);
+                await withTimeout(
+                    client.waitForTransactionReceipt({ 
+                        hash: txHash, 
+                        status: 'ACCEPTED',
+                        retries: 40,
+                        interval: 4000
+                    }),
+                    120000,
+                    "Timed out waiting for transaction consensus (ACCEPTED)."
+                );
 
-                statusStep.innerHTML = '<i class="fa-solid fa-database text-green-400"></i> Reading finalized audit from Bradbury contract...';
+                statusStep.innerHTML = '<i class="fa-solid fa-database text-green-400"></i> Reading finalized audit from contract...';
                 
-                const rawResponse = await retryOperation(async () => {
-                    return await client.readContract({
-                        address: CONTRACT_ADDRESS,
-                        functionName: 'get_last_audit',
-                        args: []
-                    });
-                }, 3, 2000);
+                const rawResponse = await client.readContract({
+                    address: CONTRACT_ADDRESS,
+                    functionName: 'get_last_audit',
+                    args: []
+                });
 
-                statusStep.innerHTML = '<i class="fa-solid fa-check text-green-400"></i> Bradbury Testnet Audit Completed Successfully!';
+                statusStep.innerHTML = '<i class="fa-solid fa-check text-green-400"></i> On-Chain Audit Completed Successfully!';
                 let parsedData = typeof rawResponse === 'string' ? JSON.parse(rawResponse) : rawResponse;
                 renderResult(parsedData, JSON.stringify(parsedData, null, 2));
 
             } catch (error) {
                 console.error("Execution failed:", error);
-                statusStep.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-rose-400"></i> Testnet Error: ${error.message || "Transaction failed."}`;
+                statusStep.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-rose-400"></i> Audit Error: ${error.message || "Transaction failed."}`;
             } finally {
                 auditBtn.disabled = false;
             }
